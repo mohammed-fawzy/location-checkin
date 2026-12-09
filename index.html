@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Location Check-In</title>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 520px; margin: 40px auto; padding: 0 16px; line-height: 1.5; }
+    button { background: #2563eb; color: #fff; border: none; padding: 12px 20px; border-radius: 8px; font-size: 16px; cursor: pointer; }
+    button:disabled { background: #94a3b8; }
+    .card { border: 1px solid #e2e8f0; border-radius: 10px; padding: 16px; margin-top: 16px; }
+    .entry { padding: 10px 0; border-bottom: 1px solid #f1f5f9; }
+  </style>
+</head>
+<body>
+  <div id="recipient-view" class="card" style="display:none;">
+    <h2>Share Your Current Location</h2>
+    <p>Tap the button below and allow browser location access to share your pin.</p>
+    <button id="share-btn" onclick="sendLocation()">Share My Location</button>
+    <p id="status"></p>
+  </div>
+
+  <div id="admin-view" class="card" style="display:none;">
+    <h2>Received Locations</h2>
+    <button onclick="loadLocations()">Refresh</button>
+    <div id="list">Loading...</div>
+  </div>
+
+  <script>
+    const SUPABASE_URL = 'YOUR_SUPABASE_URL';
+    const SUPABASE_ANON_KEY = 'YOUR_SUPABASE_ANON_KEY';
+    const db = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+
+    const params = new URLSearchParams(window.location.search);
+    const isAdmin = params.get('admin') === 'true';
+    const linkId = params.get('id') || 'default';
+
+    if (isAdmin) {
+      document.getElementById('admin-view').style.display = 'block';
+      loadLocations();
+    } else {
+      document.getElementById('recipient-view').style.display = 'block';
+    }
+
+    function sendLocation() {
+      const btn = document.getElementById('share-btn');
+      const status = document.getElementById('status');
+
+      if (!navigator.geolocation) {
+        status.textContent = 'Geolocation is not supported by this browser.';
+        return;
+      }
+
+      btn.disabled = true;
+      status.textContent = 'Requesting permission...';
+
+      navigator.geolocation.getCurrentPosition(
+        async (pos) => {
+          const { latitude, longitude } = pos.coords;
+          const { error } = await db
+            .from('locations')
+            .insert([{ link_id: linkId, latitude, longitude }]);
+
+          if (error) {
+            status.textContent = 'Error saving location: ' + error.message;
+            btn.disabled = false;
+          } else {
+            status.textContent = 'Location shared successfully.';
+          }
+        },
+        () => {
+          status.textContent = 'Location permission was denied or unavailable.';
+          btn.disabled = false;
+        },
+        { enableHighAccuracy: true }
+      );
+    }
+
+    async function loadLocations() {
+      const list = document.getElementById('list');
+      const { data, error } = await db
+        .from('locations')
+        .select('*')
+        .order('created_at', { ascending: false });
+
+      if (error) {
+        list.textContent = 'Error loading data: ' + error.message;
+        return;
+      }
+
+      if (!data.length) {
+        list.textContent = 'No locations shared yet.';
+        return;
+      }
+
+      list.innerHTML = data.map(row => `
+        <div class="entry">
+          <strong>Tag:</strong> ${row.link_id} <br/>
+          <strong>Time:</strong> ${new Date(row.created_at).toLocaleString()} <br/>
+          <a href="https://www.google.com/maps?q=${row.latitude},${row.longitude}" target="_blank">
+            Open in Google Maps (${row.latitude.toFixed(5)}, ${row.longitude.toFixed(5)})
+          </a>
+        </div>
+      `).join('');
+    }
+  </script>
+</body>
+</html>
